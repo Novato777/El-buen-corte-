@@ -224,7 +224,7 @@ const checkInitialSession = () => {
 }
 
 // 🔔 Reproductor de sonido y voz sintetizada para nuevo pedido
-export const playOrderVoiceNotification = (customText = "Tienes un nuevo pedido") => {
+const playOrderVoiceNotification = (customText = "Tienes un nuevo pedido") => {
   try {
     // 1. Sonido de campana / chime digital con Web Audio API
     const AudioContextClass = window.AudioContext || window.webkitAudioContext
@@ -502,73 +502,7 @@ function PosAdminSystem() {
     setShowCheckoutModal(true)
   }
 
-  const handleCheckoutSubmit = async (e) => {
-    if (e) e.preventDefault()
-    if (checkoutSubmittingRef.current || checkoutSubmitting) return
-    if (!checkoutForm.cliente.trim()) {
-      setCheckoutError('Por favor ingresa el nombre del cliente o solicitante.')
-      return
-    }
-    if (cart.length === 0) {
-      setCheckoutError('El carrito está vacío.')
-      return
-    }
 
-    // Re-validar stock real en el inventario antes de procesar
-    for (const item of cart) {
-      const prod = inventario.find(i => i.id === item.id)
-      if (!prod || Number(prod.stock) < item.cantidad) {
-        setCheckoutError(`El producto "${item.nombre}" no cuenta con suficiente stock (${prod ? prod.stock : 0} kg disponibles). Por favor ajusta la cantidad en el carrito.`)
-        return
-      }
-    }
-
-    checkoutSubmittingRef.current = true
-    setCheckoutSubmitting(true)
-    setCheckoutError('')
-
-    const orderPayload = {
-      cliente: checkoutForm.cliente.trim(),
-      items: cart.map(i => ({
-        productoId: i.id,
-        cantidad: i.cantidad
-      }))
-    }
-
-    try {
-      const res = await fetch(`${API_BASE}/pedidos`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders(), ...getIdempotencyHeaders() },
-        body: JSON.stringify(orderPayload)
-      })
-
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || 'Error al procesar el pedido')
-      }
-
-      const createdOrder = await res.json()
-      
-      // Sincronizar inventario y pedidos con la base de datos
-      await loadData()
-
-      setOrderSuccessData({
-        ...createdOrder,
-        clienteInfo: { ...checkoutForm },
-        itemsDetalle: [...cart],
-        total: cartTotalPrice
-      })
-
-      setCart([])
-      setShowCheckoutModal(false)
-    } catch (err) {
-      console.error('Error al realizar checkout:', err)
-      setCheckoutError(err.message || 'Ocurrió un error al enviar tu pedido. Intenta nuevamente.')
-    } finally {
-      checkoutSubmittingRef.current = false
-      setCheckoutSubmitting(false)
-    }
-  }
 
   const storeCategories = ['Todas', ...Array.from(new Set(inventario.map(i => i.categoria).filter(Boolean)))]
 
@@ -599,10 +533,6 @@ function PosAdminSystem() {
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false)
   const [showAddIncomeModal, setShowAddIncomeModal] = useState(false)
   const [showAddProductModal, setShowAddProductModal] = useState(false)
-
-  // User Management state
-  const [usersList, setUsersList] = useState([])
-  const [usersLoading, setUsersLoading] = useState(false)
 
   // Form states
   const [newOrderClient, setNewOrderClient] = useState('')
@@ -734,7 +664,6 @@ function PosAdminSystem() {
   const [authError, setAuthError] = useState(() => 
     initialSession.isExpired ? 'Tu sesión ha expirado tras el tiempo límite de inactividad o cierre. Por favor ingresa nuevamente.' : ''
   )
-  const [isRegisterMode, setIsRegisterMode] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
   // ⚙️ Ajustes del Sistema: Configuración de tiempo de inactividad
@@ -742,6 +671,11 @@ function PosAdminSystem() {
   const [inactivityInputValue, setInactivityInputValue] = useState(() => String(getInactivityConfig().value))
   const [inactivityUnit, setInactivityUnit] = useState(() => getInactivityConfig().unit)
   const [settingsSuccessMessage, setSettingsSuccessMessage] = useState('')
+  const [showInactivityModal, setShowInactivityModal] = useState(false)
+  const [inactivityModalData, setInactivityModalData] = useState(() => ({
+    value: getInactivityConfig().value,
+    unit: getInactivityConfig().unit
+  }))
 
   const handleInactivityInputChange = (e) => {
     // Máximo 2 dígitos numéricos permitidos
@@ -771,6 +705,8 @@ function PosAdminSystem() {
     localStorage.setItem(SESSION_SETTINGS_KEY, JSON.stringify(newCfg))
     setInactivityConfig(newCfg)
     setSettingsSuccessMessage(`✅ Tiempo de inactividad configurado: ${num} ${newCfg.unit}.`)
+    setInactivityModalData(newCfg)
+    setShowInactivityModal(true)
     setTimeout(() => setSettingsSuccessMessage(''), 5000)
   }
 
@@ -781,48 +717,114 @@ function PosAdminSystem() {
     localStorage.setItem(SESSION_SETTINGS_KEY, JSON.stringify(newCfg))
     setInactivityConfig(newCfg)
     setSettingsSuccessMessage(`✅ Tiempo de inactividad configurado: ${val} ${unit}.`)
+    setInactivityModalData(newCfg)
+    setShowInactivityModal(true)
     setTimeout(() => setSettingsSuccessMessage(''), 5000)
   }
 
   // Auth Inputs
   const [loginUsername, setLoginUsername] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
-  const [regNombre, setRegNombre] = useState('')
-  const [regEmail, setRegEmail] = useState('')
-  const [regUsername, setRegUsername] = useState('')
-  const [regPassword, setRegPassword] = useState('')
-  const [regRol, setRegRol] = useState('cajero')
-  const [showRegPassword, setShowRegPassword] = useState(false)
-
-  // SuperAdmin User Management & Search Filter
-  const [userSearchQuery, setUserSearchQuery] = useState('')
-  const [userRoleFilter, setUserRoleFilter] = useState('todos')
-  const [userActionSuccess, setUserActionSuccess] = useState('')
-
-  // Modal Edición Usuario
-  const [editUserModalOpen, setEditUserModalOpen] = useState(false)
-  const [editUserId, setEditUserId] = useState(null)
-  const [editUserNombre, setEditUserNombre] = useState('')
-  const [editUserEmail, setEditUserEmail] = useState('')
-  const [editUserUsername, setEditUserUsername] = useState('')
-  const [editUserRol, setEditUserRol] = useState('cajero')
-  const [editUserPassword, setEditUserPassword] = useState('')
-  const [showEditPassword, setShowEditPassword] = useState(false)
-  const [editUserLoading, setEditUserLoading] = useState(false)
-  const [editUserError, setEditUserError] = useState('')
-
   const getAuthHeaders = () => {
     const token = localStorage.getItem('el_buen_corte_token')
     return token ? { 'Authorization': `Bearer ${token}` } : {}
   }
 
-  const generateSecurePassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*'
-    let pass = ''
-    for (let i = 0; i < 10; i++) {
-      pass += chars.charAt(Math.floor(Math.random() * chars.length))
+  const handleLogout = (reason = '') => {
+    localStorage.removeItem('el_buen_corte_token')
+    localStorage.removeItem('el_buen_corte_user')
+    localStorage.removeItem('el_buen_corte_profile')
+    localStorage.removeItem(SESSION_ACTIVITY_KEY)
+    setAuthToken('')
+    setCurrentUser(null)
+    setLoginPassword('')
+    setInventario([])
+    setPedidos([])
+    setTransacciones([])
+    setMermas([])
+    setSavedSimulations([])
+    setNotificaciones([])
+    setUnreadNotifsCount(0)
+    setShowNotifDropdown(false)
+    setProfileData(DEFAULT_PROFILE)
+    setProfileForm(DEFAULT_PROFILE)
+    setActiveTab('resumen')
+    if (reason && typeof reason === 'string') {
+      setAuthError(reason)
     }
-    return pass
+  }
+
+  // Load data function
+  async function loadData(tokenOverride) {
+    const activeToken = tokenOverride || localStorage.getItem('el_buen_corte_token') || authToken;
+    if (!activeToken) return;
+
+    try {
+      const safeFetch = async (url) => {
+        const res = await fetch(url, {
+          headers: {
+            'Authorization': `Bearer ${activeToken}`
+          }
+        })
+        if (res.status === 401 || res.status === 403) {
+          console.warn(`Sesión expirada (${res.status}) al acceder a ${url}. Cerrando sesión.`);
+          handleLogout();
+          throw new Error('Sesión expirada. Por favor ingresa nuevamente.');
+        }
+        if (!res.ok) throw new Error(`HTTP status ${res.status}`)
+        return res.json()
+      }
+
+      const [invData, pedData, trxData, mermaData, simData, profileRes] = await Promise.all([
+        safeFetch(`${API_BASE}/inventario`),
+        safeFetch(`${API_BASE}/pedidos`),
+        safeFetch(`${API_BASE}/transacciones`),
+        safeFetch(`${API_BASE}/mermas`),
+        safeFetch(`${API_BASE}/simulaciones`),
+        safeFetch(`${API_BASE}/business-profile`)
+      ])
+
+      const normalizedInv = (Array.isArray(invData) ? invData : []).map(p => ({
+        ...p,
+        unidadMedida: normalizeUnit(p.unidadMedida || p.unidad_medida, p.categoria, p.nombre),
+        descuento: Number(p.descuento || 0)
+      }))
+
+      setInventario(normalizedInv)
+      setPedidos(Array.isArray(pedData) ? pedData : [])
+      setTransacciones(Array.isArray(trxData) ? trxData : [])
+      setMermas(Array.isArray(mermaData) ? mermaData : [])
+      setSavedSimulations(Array.isArray(simData) ? simData : [])
+
+      if (profileRes && profileRes.general && Object.keys(profileRes.general).length > 0) {
+        const mergedProfile = {
+          ...DEFAULT_PROFILE,
+          ...profileRes,
+          general: { ...DEFAULT_PROFILE.general, ...(profileRes.general || {}) },
+          identidad: { ...DEFAULT_PROFILE.identidad, ...(profileRes.identidad || {}) },
+          contacto: { ...DEFAULT_PROFILE.contacto, ...(profileRes.contacto || {}) },
+          ubicacion: { ...DEFAULT_PROFILE.ubicacion, ...(profileRes.ubicacion || {}) },
+          redes: profileRes.redes || DEFAULT_PROFILE.redes,
+          horarios: profileRes.horarios || DEFAULT_PROFILE.horarios,
+          financiero: { ...DEFAULT_PROFILE.financiero, ...(profileRes.financiero || {}) },
+          adicional: { ...DEFAULT_PROFILE.adicional, ...(profileRes.adicional || {}) }
+        }
+        setProfileData(mergedProfile)
+        setProfileForm(mergedProfile)
+      } else {
+        const defaultTenantProfile = {
+          ...DEFAULT_PROFILE,
+          general: {
+            ...DEFAULT_PROFILE.general,
+            nombre: currentUser?.nombre ? `Carnicería ${currentUser.nombre}` : 'El Buen Corte'
+          }
+        }
+        setProfileData(defaultTenantProfile)
+        setProfileForm(defaultTenantProfile)
+      }
+    } catch (err) {
+      console.warn("Error al cargar datos de la sede:", err)
+    }
   }
 
   const handleLogin = async (e, mode = 'regular') => {
@@ -878,134 +880,9 @@ function PosAdminSystem() {
     }
   }
 
-  const handleRegister = async (e) => {
-    e.preventDefault()
-    setAuthError('')
-    setUserActionSuccess('')
-    setAuthLoading(true)
 
-    try {
-      const res = await fetch(`${API_BASE}/users`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-        body: JSON.stringify({ nombre: regNombre, email: regEmail, username: regUsername, password: regPassword, rol: regRol })
-      })
-      const data = await res.json()
 
-      if (!res.ok) {
-        throw new Error(data.error || 'Error al registrar usuario')
-      }
 
-      setUserActionSuccess(`¡Usuario "${data.user.nombre}" registrado exitosamente con rol ${data.user.rol.toUpperCase()}!`)
-      setTimeout(() => setUserActionSuccess(''), 5000)
-      setRegNombre('')
-      setRegEmail('')
-      setRegPassword('')
-      setRegRol('cajero')
-      fetchUsersList() // Refrescar la tabla
-    } catch (err) {
-      console.error("Register error:", err)
-      setAuthError(err.message)
-    } finally {
-      setAuthLoading(false)
-    }
-  }
-
-  const openEditUserModal = (u) => {
-    setEditUserId(u.id)
-    setEditUserNombre(u.nombre)
-    setEditUserEmail(u.email)
-    setEditUserUsername(u.username || '')
-    setEditUserRol(u.rol)
-    setEditUserPassword('')
-    setShowEditPassword(false)
-    setEditUserError('')
-    setEditUserModalOpen(true)
-  }
-
-  const handleUpdateUser = async (e) => {
-    e.preventDefault()
-    setEditUserError('')
-    setEditUserLoading(true)
-
-    try {
-      const payload = {
-        nombre: editUserNombre,
-        email: editUserEmail,
-        rol: editUserRol
-      }
-      if (editUserPassword.trim()) {
-        payload.password = editUserPassword.trim()
-      }
-
-      const res = await fetch(`${API_BASE}/users/${editUserId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-        body: JSON.stringify(payload)
-      })
-      const data = await res.json()
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Error al actualizar usuario')
-      }
-
-      setEditUserModalOpen(false)
-      setEditUserId(null)
-      setEditUserPassword('')
-      setUserActionSuccess(`Usuario "${data.user.nombre}" actualizado correctamente.`)
-      setTimeout(() => setUserActionSuccess(''), 5000)
-      fetchUsersList()
-    } catch (err) {
-      console.error('Update user error:', err)
-      setEditUserError(err.message)
-    } finally {
-      setEditUserLoading(false)
-    }
-  }
-
-  const handleDeleteUser = async (id, nombre) => {
-    if (!confirm(`¿Estás seguro de que deseas eliminar permanentemente a "${nombre}" del sistema?`)) return
-    try {
-      const res = await fetch(`${API_BASE}/users/${id}`, {
-        method: 'DELETE',
-        headers: getAuthHeaders()
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        throw new Error(data.error || 'Error al eliminar usuario')
-      }
-      setUserActionSuccess(`Usuario "${nombre}" eliminado del sistema.`)
-      setTimeout(() => setUserActionSuccess(''), 5000)
-      fetchUsersList()
-    } catch (err) {
-      console.error("Delete user error:", err)
-      alert(err.message)
-    }
-  }
-
-  const handleLogout = (reason = '') => {
-    localStorage.removeItem('el_buen_corte_token')
-    localStorage.removeItem('el_buen_corte_user')
-    localStorage.removeItem('el_buen_corte_profile')
-    localStorage.removeItem(SESSION_ACTIVITY_KEY)
-    setAuthToken('')
-    setCurrentUser(null)
-    setLoginPassword('')
-    setInventario([])
-    setPedidos([])
-    setTransacciones([])
-    setMermas([])
-    setSavedSimulations([])
-    setNotificaciones([])
-    setUnreadNotifsCount(0)
-    setShowNotifDropdown(false)
-    setProfileData(DEFAULT_PROFILE)
-    setProfileForm(DEFAULT_PROFILE)
-    setActiveTab('resumen')
-    if (reason && typeof reason === 'string') {
-      setAuthError(reason)
-    }
-  }
 
   // Fetch notificaciones desde el backend y detectar nuevos pedidos
   const fetchNotificaciones = async () => {
@@ -1279,92 +1156,73 @@ function PosAdminSystem() {
     }
   }, [currentUser, activeTab])
 
-  // Load data function
-  const loadData = async (tokenOverride) => {
-    const activeToken = tokenOverride || localStorage.getItem('el_buen_corte_token') || authToken;
-    if (!activeToken) return;
 
-    try {
-      const safeFetch = async (url) => {
-        const res = await fetch(url, {
-          headers: {
-            'Authorization': `Bearer ${activeToken}`
-          }
-        })
-        if (res.status === 401 || res.status === 403) {
-          console.warn(`Sesión expirada (${res.status}) al acceder a ${url}. Cerrando sesión.`);
-          handleLogout();
-          throw new Error('Sesión expirada. Por favor ingresa nuevamente.');
-        }
-        if (!res.ok) throw new Error(`HTTP status ${res.status}`)
-        return res.json()
-      }
 
-      const [invData, pedData, trxData, mermaData, simData, profileRes] = await Promise.all([
-        safeFetch(`${API_BASE}/inventario`),
-        safeFetch(`${API_BASE}/pedidos`),
-        safeFetch(`${API_BASE}/transacciones`),
-        safeFetch(`${API_BASE}/mermas`),
-        safeFetch(`${API_BASE}/simulaciones`),
-        safeFetch(`${API_BASE}/business-profile`)
-      ])
-
-      const normalizedInv = (Array.isArray(invData) ? invData : []).map(p => ({
-        ...p,
-        unidadMedida: normalizeUnit(p.unidadMedida || p.unidad_medida, p.categoria, p.nombre),
-        descuento: Number(p.descuento || 0)
-      }))
-
-      setInventario(normalizedInv)
-      setPedidos(Array.isArray(pedData) ? pedData : [])
-      setTransacciones(Array.isArray(trxData) ? trxData : [])
-      setMermas(Array.isArray(mermaData) ? mermaData : [])
-      setSavedSimulations(Array.isArray(simData) ? simData : [])
-
-      if (profileRes && profileRes.general && Object.keys(profileRes.general).length > 0) {
-        const mergedProfile = {
-          ...DEFAULT_PROFILE,
-          ...profileRes,
-          general: { ...DEFAULT_PROFILE.general, ...(profileRes.general || {}) },
-          identidad: { ...DEFAULT_PROFILE.identidad, ...(profileRes.identidad || {}) },
-          contacto: { ...DEFAULT_PROFILE.contacto, ...(profileRes.contacto || {}) },
-          ubicacion: { ...DEFAULT_PROFILE.ubicacion, ...(profileRes.ubicacion || {}) },
-          redes: profileRes.redes || DEFAULT_PROFILE.redes,
-          horarios: profileRes.horarios || DEFAULT_PROFILE.horarios,
-          financiero: { ...DEFAULT_PROFILE.financiero, ...(profileRes.financiero || {}) },
-          adicional: { ...DEFAULT_PROFILE.adicional, ...(profileRes.adicional || {}) }
-        }
-        setProfileData(mergedProfile)
-        setProfileForm(mergedProfile)
-      } else {
-        const defaultTenantProfile = {
-          ...DEFAULT_PROFILE,
-          general: {
-            ...DEFAULT_PROFILE.general,
-            nombre: currentUser?.nombre ? `Carnicería ${currentUser.nombre}` : 'El Buen Corte'
-          }
-        }
-        setProfileData(defaultTenantProfile)
-        setProfileForm(defaultTenantProfile)
-      }
-    } catch (err) {
-      console.warn("Error al cargar datos de la sede:", err)
+  const handleCheckoutSubmit = async (e) => {
+    if (e) e.preventDefault()
+    if (checkoutSubmittingRef.current || checkoutSubmitting) return
+    if (!checkoutForm.cliente.trim()) {
+      setCheckoutError('Por favor ingresa el nombre del cliente o solicitante.')
+      return
     }
-  }
+    if (cart.length === 0) {
+      setCheckoutError('El carrito está vacío.')
+      return
+    }
 
-  const fetchUsersList = async () => {
-    if (currentUser?.rol !== 'admin' && currentUser?.rol !== 'superadmin') return;
-    setUsersLoading(true)
-    try {
-      const res = await fetch(`${API_BASE}/users`, { headers: getAuthHeaders() })
-      if(res.ok) {
-        const data = await res.json()
-        setUsersList(data)
+    // Re-validar stock real en el inventario antes de procesar
+    for (const item of cart) {
+      const prod = inventario.find(i => i.id === item.id)
+      if (!prod || Number(prod.stock) < item.cantidad) {
+        setCheckoutError(`El producto "${item.nombre}" no cuenta con suficiente stock (${prod ? prod.stock : 0} kg disponibles). Por favor ajusta la cantidad en el carrito.`)
+        return
       }
-    } catch(e) {
-      console.error('Error fetching users:', e)
+    }
+
+    checkoutSubmittingRef.current = true
+    setCheckoutSubmitting(true)
+    setCheckoutError('')
+
+    const orderPayload = {
+      cliente: checkoutForm.cliente.trim(),
+      items: cart.map(i => ({
+        productoId: i.id,
+        cantidad: i.cantidad
+      }))
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/pedidos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders(), ...getIdempotencyHeaders() },
+        body: JSON.stringify(orderPayload)
+      })
+
+      if (!res.ok) {
+        const errData = await res.json()
+        throw new Error(errData.error || 'Error al procesar el pedido')
+      }
+
+      const createdOrder = await res.json()
+      
+      // Sincronizar inventario y pedidos con la base de datos
+      await loadData()
+
+      setOrderSuccessData({
+        ...createdOrder,
+        clienteInfo: { ...checkoutForm },
+        itemsDetalle: [...cart],
+        total: cartTotalPrice
+      })
+
+      setCart([])
+      setShowCheckoutModal(false)
+    } catch (err) {
+      console.error('Error al realizar checkout:', err)
+      setCheckoutError(err.message || 'Ocurrió un error al enviar tu pedido. Intenta nuevamente.')
     } finally {
-      setUsersLoading(false)
+      checkoutSubmittingRef.current = false
+      setCheckoutSubmitting(false)
     }
   }
 
@@ -1374,11 +1232,7 @@ function PosAdminSystem() {
     }
   }, [currentUser])
 
-  useEffect(() => {
-    if (activeTab === 'usuarios' || activeTab === 'superadmin') {
-      fetchUsersList()
-    }
-  }, [activeTab, currentUser])
+
 
 
   // Calculate calculations
@@ -1402,13 +1256,7 @@ function PosAdminSystem() {
     return item.categoria === inventoryFilter
   })
 
-  const filteredUsersList = usersList.filter(u => {
-    const matchesSearch = 
-      (u.nombre || '').toLowerCase().includes(userSearchQuery.toLowerCase()) ||
-      (u.email || '').toLowerCase().includes(userSearchQuery.toLowerCase())
-    const matchesRole = userRoleFilter === 'todos' || u.rol === userRoleFilter
-    return matchesSearch && matchesRole
-  })
+
 
   // Handle new product creation
   const handleCreateProduct = async (e) => {
@@ -1487,7 +1335,6 @@ function PosAdminSystem() {
   const huesoKg = (canalKg * calcYieldHueso) / 100
   const grasaKg = (canalKg * calcYieldGrasa) / 100
   const mermaKg = (canalKg * calcYieldMerma) / 100
-  const aprovechableKg = carneKg + huesoKg + grasaKg
   const costTotalAnimal = calcPesoPie * calcPrecioPie
   
   // Usable meat yield cost
@@ -5727,8 +5574,30 @@ function PosAdminSystem() {
 
                       {/* Display Central Simétrico con Edición Directa (Máx 2 Caracteres) */}
                       <div className="inactivity-display-center">
+                        <style>{`
+                          .inactivity-number-input,
+                          input.inactivity-number-input,
+                          [data-theme="dark"] .inactivity-number-input,
+                          [data-theme="dark"] input.inactivity-number-input,
+                          [data-theme="dark"] input[type="tel"].inactivity-number-input {
+                            border: 0 !important;
+                            border-style: none !important;
+                            border-width: 0 !important;
+                            border-color: transparent !important;
+                            background: transparent !important;
+                            background-color: transparent !important;
+                            background-image: none !important;
+                            box-shadow: none !important;
+                            -webkit-box-shadow: none !important;
+                            outline: none !important;
+                            -webkit-appearance: none !important;
+                            appearance: none !important;
+                            color: ${theme === 'dark' ? '#ffffff' : '#1e293b'} !important;
+                            -webkit-text-fill-color: ${theme === 'dark' ? '#ffffff' : '#1e293b'} !important;
+                          }
+                        `}</style>
                         <input
-                          type="text"
+                          type="tel"
                           inputMode="numeric"
                           pattern="[0-9]*"
                           maxLength={2}
@@ -5737,6 +5606,18 @@ function PosAdminSystem() {
                           className="inactivity-number-input"
                           placeholder="5"
                           aria-label="Cantidad de tiempo"
+                          style={{
+                            background: 'transparent',
+                            backgroundColor: 'transparent',
+                            backgroundImage: 'none',
+                            border: '0px none transparent',
+                            outline: 'none',
+                            boxShadow: 'none',
+                            WebkitBoxShadow: 'none',
+                            WebkitAppearance: 'none',
+                            appearance: 'none',
+                            color: theme === 'dark' ? '#ffffff' : 'inherit'
+                          }}
                         />
                         <span className="inactivity-display-unit-label">
                           {inactivityUnit === 'horas' ? (Number(inactivityInputValue) === 1 ? 'hora' : 'horas') : 'minutos'}
@@ -8924,6 +8805,137 @@ function PosAdminSystem() {
                 </button>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* ⏱️ MODAL DE CONFIRMACIÓN: TIEMPO DE INACTIVIDAD ESTABLECIDO */}
+      {/* ================================================================= */}
+      {showInactivityModal && (
+        <div 
+          className="modal-overlay" 
+          onClick={() => setShowInactivityModal(false)}
+          style={{ zIndex: 99999 }}
+        >
+          <div 
+            className="modal-card animate-fade-in" 
+            onClick={(e) => e.stopPropagation()} 
+            style={{ 
+              maxWidth: '420px', 
+              width: '92%', 
+              textAlign: 'center', 
+              borderRadius: '24px', 
+              padding: '30px 24px 26px',
+              overflow: 'hidden',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '16px'
+            }}
+          >
+            {/* Icono con badge de verificación */}
+            <div style={{
+              width: '68px',
+              height: '68px',
+              borderRadius: '50%',
+              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '32px',
+              boxShadow: '0 10px 24px rgba(16, 185, 129, 0.35)'
+            }}>
+              ⏱️
+            </div>
+
+            {/* Título y Mensaje */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ 
+                margin: 0, 
+                fontSize: '19px', 
+                fontWeight: '900', 
+                letterSpacing: '-0.02em',
+                color: theme === 'dark' ? '#f8fafc' : '#0f172a' 
+              }}>
+                Tiempo de inactividad establecido
+              </h3>
+              <p style={{ 
+                margin: 0, 
+                fontSize: '13.5px', 
+                lineHeight: 1.55,
+                color: 'var(--text-muted, #64748b)' 
+              }}>
+                El cierre de sesión automático por inactividad ha quedado activo y configurado en el sistema.
+              </p>
+            </div>
+
+            {/* Resumen del valor establecido */}
+            <div style={{
+              width: '100%',
+              boxSizing: 'border-box',
+              padding: '14px 18px',
+              borderRadius: '16px',
+              background: theme === 'dark' ? 'rgba(30, 41, 59, 0.75)' : '#f8fafc',
+              border: '1px solid var(--border-color, #e2e8f0)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{ fontSize: '22px' }}>🔒</span>
+                <div style={{ textAlign: 'left' }}>
+                  <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', display: 'block' }}>
+                    Límite activo
+                  </span>
+                  <strong style={{ fontSize: '16.5px', fontWeight: '900', color: '#2563eb' }}>
+                    {inactivityModalData.value} {inactivityModalData.unit === 'horas' ? (Number(inactivityModalData.value) === 1 ? 'hora' : 'horas') : 'minutos'}
+                  </strong>
+                </div>
+              </div>
+
+              <span style={{
+                fontSize: '11px',
+                fontWeight: '800',
+                padding: '4px 10px',
+                borderRadius: '8px',
+                background: '#dcfce7',
+                color: '#15803d',
+                textTransform: 'uppercase',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}>
+                <span>✓</span> Activo
+              </span>
+            </div>
+
+            {/* Botón Aceptar */}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowInactivityModal(false)}
+              autoFocus
+              style={{
+                width: '100%',
+                padding: '13px 24px',
+                fontSize: '15px',
+                fontWeight: '800',
+                borderRadius: '14px',
+                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                color: '#ffffff',
+                border: 'none',
+                boxShadow: '0 8px 20px rgba(37, 99, 235, 0.35)',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                marginTop: '4px'
+              }}
+            >
+              Aceptar
+            </button>
           </div>
         </div>
       )}

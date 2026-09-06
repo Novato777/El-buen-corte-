@@ -116,7 +116,7 @@
 }
 
 [data-theme="dark"] .input-control,
-[data-theme="dark"] input[type="text"],
+[data-theme="dark"] input[type="text"]:not(.inactivity-number-input),
 [data-theme="dark"] input[type="number"],
 [data-theme="dark"] input[type="password"],
 [data-theme="dark"] input[type="email"],
@@ -8114,7 +8114,7 @@ td {
 /* Forms, Inputs & Selects */
 [data-theme="dark"] .input-control,
 [data-theme="dark"] .form-control,
-[data-theme="dark"] input[type="text"],
+[data-theme="dark"] input[type="text"]:not(.inactivity-number-input),
 [data-theme="dark"] input[type="number"],
 [data-theme="dark"] input[type="password"],
 [data-theme="dark"] input[type="email"],
@@ -8637,7 +8637,7 @@ td {
 /* INPUTS, SELECTS, FORMS */
 [data-theme="dark"] .input-control,
 [data-theme="dark"] .form-control,
-[data-theme="dark"] input[type="text"],
+[data-theme="dark"] input[type="text"]:not(.inactivity-number-input),
 [data-theme="dark"] input[type="number"],
 [data-theme="dark"] input[type="password"],
 [data-theme="dark"] input[type="email"],
@@ -10281,23 +10281,74 @@ td {
   min-width: 0;
 }
 
-.inactivity-number-input {
+.inactivity-number-input,
+input.inactivity-number-input,
+input[type="tel"].inactivity-number-input,
+.inactivity-display-center input,
+.inactivity-display-center input.inactivity-number-input,
+.inactivity-display-center input[type="tel"],
+[data-theme="dark"] .inactivity-number-input,
+[data-theme="dark"] input.inactivity-number-input,
+[data-theme="dark"] input[type="tel"].inactivity-number-input,
+[data-theme="dark"] input[type="text"].inactivity-number-input,
+[data-theme="dark"] .inactivity-display-center input,
+[data-theme="dark"] .inactivity-display-center input.inactivity-number-input,
+[data-theme="dark"] .inactivity-display-center input[type="tel"],
+[data-theme="dark"] .inactivity-display-center input[type="text"],
+.inactivity-number-input:focus,
+input.inactivity-number-input:focus,
+input[type="tel"].inactivity-number-input:focus,
+[data-theme="dark"] .inactivity-number-input:focus,
+[data-theme="dark"] input[type="tel"].inactivity-number-input:focus,
+[data-theme="dark"] input[type="text"].inactivity-number-input:focus,
+[data-theme="dark"] .inactivity-display-center input:focus,
+.inactivity-number-input:hover,
+[data-theme="dark"] .inactivity-number-input:hover,
+[data-theme="dark"] input[type="tel"].inactivity-number-input:hover,
+[data-theme="dark"] input[type="text"].inactivity-number-input:hover,
+[data-theme="dark"] .inactivity-display-center input:hover {
   width: 100%;
   max-width: 100px;
-  border: none;
-  background: transparent;
+  border: 0 none transparent !important;
+  border-width: 0 !important;
+  border-style: none !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  -webkit-box-shadow: none !important;
+  outline: none !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
   font-size: 34px;
   font-weight: 900;
   text-align: center;
   color: var(--text-main, #1e293b);
-  outline: none;
   padding: 0;
   margin: 0;
   font-family: inherit;
 }
 
-[data-theme="dark"] .inactivity-number-input {
-  color: #ffffff;
+[data-theme="dark"] .inactivity-number-input,
+[data-theme="dark"] input.inactivity-number-input,
+[data-theme="dark"] input[type="tel"].inactivity-number-input,
+[data-theme="dark"] .inactivity-display-center input,
+[data-theme="dark"] .inactivity-number-input:focus,
+[data-theme="dark"] input.inactivity-number-input:focus,
+[data-theme="dark"] .inactivity-display-center input:focus {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  border: 0 none transparent !important;
+  border-width: 0 !important;
+  border-style: none !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  -webkit-box-shadow: none !important;
+  outline: none !important;
 }
 
 .inactivity-display-unit-label {

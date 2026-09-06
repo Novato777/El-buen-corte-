@@ -15,6 +15,10 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'el_buen_corte_super_secret_jwt_key_2026';
 
+if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'el_buen_corte_super_secret_jwt_key_2026')) {
+  console.warn('⚠️ ADVERTENCIA DE SEGURIDAD: JWT_SECRET está usando el valor predeterminado en producción. Configura una clave secreta única en las variables de entorno.');
+}
+
 // Configuración de Cloudinary para almacenamiento multimedia
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -78,6 +82,44 @@ const resetLoginAttempts = (req) => {
   const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
   loginAttempts.delete(clientIp);
 };
+
+// Rate limiter para pedidos de tienda pública (anti-flooding / anti-spam)
+const publicOrderAttempts = new Map(); // IP -> { count, firstAttempt }
+const PUBLIC_ORDER_MAX = 30; // Max 30 pedidos por IP
+const PUBLIC_ORDER_WINDOW_MS = 10 * 60 * 1000; // 10 minutos
+
+const publicOrderRateLimiter = (req, res, next) => {
+  const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const record = publicOrderAttempts.get(clientIp);
+
+  if (record) {
+    if (now - record.firstAttempt > PUBLIC_ORDER_WINDOW_MS) {
+      publicOrderAttempts.delete(clientIp);
+    } else if (record.count >= PUBLIC_ORDER_MAX) {
+      return res.status(429).json({ 
+        error: 'Has alcanzado el límite de pedidos permitidos por sesión. Por favor espera unos minutos antes de intentar de nuevo.' 
+      });
+    } else {
+      record.count += 1;
+    }
+  } else {
+    publicOrderAttempts.set(clientIp, { count: 1, firstAttempt: now });
+  }
+  next();
+};
+
+// Limpieza periódica en memoria de intentos expirados para evitar fugas de memoria
+const rateLimiterCleanup = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, rec] of loginAttempts.entries()) {
+    if (now - rec.firstAttempt > LOGIN_WINDOW_MS) loginAttempts.delete(ip);
+  }
+  for (const [ip, rec] of publicOrderAttempts.entries()) {
+    if (now - rec.firstAttempt > PUBLIC_ORDER_WINDOW_MS) publicOrderAttempts.delete(ip);
+  }
+}, 5 * 60 * 1000);
+if (rateLimiterCleanup.unref) rateLimiterCleanup.unref();
 
 // Middleware para verificar JWT Token
 const authenticateToken = (req, res, next) => {
@@ -501,7 +543,7 @@ app.post('/api/upload', authenticateToken, async (req, res) => {
     });
   } catch (err) {
     console.error('Error al subir imagen a Cloudinary:', err);
-    res.status(500).json({ error: 'Error al procesar la imagen: ' + err.message });
+    res.status(500).json({ error: 'Error al procesar la imagen.' });
   }
 });
 
@@ -681,7 +723,7 @@ app.post('/api/users', authenticateToken, async (req, res) => {
     });
   } catch (err) {
     console.error('Error en creación de usuario:', err);
-    res.status(500).json({ error: 'Error interno al registrar usuario: ' + err.message });
+    res.status(500).json({ error: 'Error interno al registrar usuario.' });
   }
 });
 
@@ -768,7 +810,7 @@ app.put('/api/users/:id', authenticateToken, async (req, res) => {
     });
   } catch (err) {
     console.error('Error al actualizar usuario:', err);
-    res.status(500).json({ error: 'Error interno al actualizar usuario: ' + err.message });
+    res.status(500).json({ error: 'Error interno al actualizar usuario.' });
   }
 });
 
@@ -827,7 +869,7 @@ app.patch('/api/users/:id/subscription', authenticateToken, async (req, res) => 
     });
   } catch (err) {
     console.error('Error al renovar suscripción:', err);
-    res.status(500).json({ error: 'Error interno al renovar suscripción: ' + err.message });
+    res.status(500).json({ error: 'Error interno al renovar suscripción.' });
   }
 });
 
@@ -1089,7 +1131,7 @@ app.get('/api/public/productos', async (req, res) => {
         query += ' WHERE tenant_id = $1';
         params.push(Number(targetTenant));
       } else {
-        const userRes = await pool.query('SELECT id FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1', [String(targetTenant).trim()]);
+        const userRes = await pool.query('SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1) LIMIT 1', [String(targetTenant).trim()]);
         if (userRes.rows.length > 0) {
           query += ' WHERE tenant_id = $1';
           params.push(userRes.rows[0].id);
@@ -1144,7 +1186,7 @@ app.get('/api/public/perfil', async (req, res) => {
         query += ' WHERE tenant_id = $1';
         params.push(Number(targetTenant));
       } else {
-        const userRes = await pool.query('SELECT id FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1', [String(targetTenant).trim()]);
+        const userRes = await pool.query('SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1) LIMIT 1', [String(targetTenant).trim()]);
         if (userRes.rows.length > 0) {
           query += ' WHERE tenant_id = $1';
           params.push(userRes.rows[0].id);
@@ -1181,7 +1223,7 @@ app.get('/api/public/perfil', async (req, res) => {
 });
 
 // Crear pedido público desde la tienda virtual (Confinado a Tenant)
-app.post('/api/public/pedidos', idempotencyMiddleware, async (req, res) => {
+app.post('/api/public/pedidos', publicOrderRateLimiter, idempotencyMiddleware, async (req, res) => {
   try {
     const { cliente, telefono, direccion, metodoPago, notas, items, tenantId, tenant } = req.body;
     
@@ -1301,7 +1343,7 @@ app.post('/api/public/pedidos', idempotencyMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Error al crear pedido público:', err);
-    res.status(500).json({ error: 'Error al procesar el pedido en la tienda pública: ' + err.message });
+    res.status(500).json({ error: 'Error al procesar el pedido en la tienda pública.' });
   }
 });
 
@@ -2105,7 +2147,7 @@ app.post('/api/transacciones/ingreso', authenticateToken, idempotencyMiddleware,
     });
   } catch (err) {
     console.error('Error al registrar ingreso/venta POS:', err);
-    res.status(500).json({ error: 'Error al registrar ingreso: ' + err.message });
+    res.status(500).json({ error: 'Error al registrar ingreso.' });
   }
 });
 

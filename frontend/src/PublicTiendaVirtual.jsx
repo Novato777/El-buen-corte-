@@ -25,14 +25,9 @@ import {
 } from './Icons'
 import { 
   normalizeUnit, 
-  isWeightUnit, 
-  convertQuantity, 
-  calculateStockDeduction, 
-  calculateUnitPriceForSoldUnit, 
   formatStockDisplay, 
   getUnitLabel, 
-  getPriceUnitLabel,
-  getAllowedSellUnits
+  getPriceUnitLabel 
 } from './utils/units'
 import { getIdempotencyHeaders } from './utils/idempotency'
 
@@ -193,7 +188,6 @@ export default function PublicTiendaVirtual() {
   }
   const storePhoneDisplay = perfil?.contacto?.telefonoPrincipal || perfil?.contacto?.whatsapp || '+57 322 206 7870'
   const storeEmail = perfil?.contacto?.email || 'contacto@elbuencorte.com'
-  const storeWebsite = perfil?.contacto?.sitioWeb || ''
   
   // Location
   const storeAddress = perfil?.ubicacion?.direccion 
