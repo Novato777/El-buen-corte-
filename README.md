@@ -191,13 +191,11 @@ npm run dev
 
 ---
 
-## 👑 Credenciales por Defecto
+## 👑 Acceso SuperAdmin
 
-| Rol | Usuario | Contraseña |
-| :--- | :--- | :--- |
-| **Super Administrador** | `superadmin` / `superadmin@elbuencorte.com` | `superadmin123` |
-| **Administrador POS** | `admin` | *(Configurable desde SuperAdmin)* |
-| **Cajero** | `cajero` | *(Configurable desde SuperAdmin)* |
+No hay credenciales por defecto. Define `SUPERADMIN_USERNAME` y `SUPERADMIN_PASSWORD` en el entorno del backend (Render o `backend/.env`).
+
+Ingresa con doble clic sobre el logo del login, o en `/superadmin`. Desde allí se crean los usuarios de tienda con usuario y contraseña.
 
 ---
 

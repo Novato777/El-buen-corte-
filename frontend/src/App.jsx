@@ -49,6 +49,7 @@ import {
   EmptyState
 } from './Icons'
 import LoginView from './LoginView'
+const SuperAdminLogin = lazy(() => import('./SuperAdminLogin'))
 
 // 🚀 Code-Splitting para PCs de bajos recursos y móviles (carga bajo demanda)
 const PublicTiendaVirtual = lazy(() => import('./PublicTiendaVirtual'))
@@ -285,7 +286,7 @@ const playOrderVoiceNotification = (customText = "Tienes un nuevo pedido") => {
   }
 }
 
-function PosAdminSystem() {
+function PosAdminSystem({ isSuperAdminRoute }) {
 
   // Helpers para formato numérico
   const formatNumberWithDots = (val) => {
@@ -827,13 +828,37 @@ function PosAdminSystem() {
     }
   }
 
+  // Cambia de página (login POS <-> login SuperAdmin) sin recargar la app
+  const goTo = (path, { replace = false } = {}) => {
+    window.history[replace ? 'replaceState' : 'pushState']({}, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+
+  const openLoginPage = (path) => {
+    setLoginUsername('')
+    setLoginPassword('')
+    setShowPassword(false)
+    setAuthError('')
+    goTo(path)
+  }
+
+  // La URL siempre corresponde a la sesión activa
+  useEffect(() => {
+    if (!currentUser) return
+    const isSuper = currentUser.rol === 'superadmin'
+    if (isSuper !== isSuperAdminRoute) {
+      goTo(isSuper ? '/superadmin' : '/', { replace: true })
+    }
+  }, [currentUser, isSuperAdminRoute])
+
   const handleLogin = async (e, mode = 'regular') => {
     e.preventDefault()
     setAuthError('')
     setAuthLoading(true)
 
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const loginPath = mode === 'superadmin' ? '/auth/superadmin/login' : '/auth/login'
+      const res = await fetch(`${API_BASE}${loginPath}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({ username: loginUsername, password: loginPassword })
@@ -842,13 +867,6 @@ function PosAdminSystem() {
 
       if (!res.ok) {
         throw new Error(data.error || 'Error al iniciar sesión')
-      }
-
-      if (mode === 'regular' && data.user.rol === 'superadmin') {
-        throw new Error('El Super Administrador debe ingresar desde el Portal Maestro.')
-      }
-      if (mode === 'superadmin' && data.user.rol !== 'superadmin') {
-        throw new Error('Credenciales inválidas para el Portal Maestro.')
       }
 
       // Limpiar estados de sesión anterior para evitar retención en memoria
@@ -2401,15 +2419,28 @@ function PosAdminSystem() {
   }
 
   if (!currentUser) {
+    const loginProps = {
+      loginUsername, setLoginUsername,
+      loginPassword, setLoginPassword,
+      handleLogin,
+      authLoading, authError,
+      showPassword, setShowPassword,
+      theme, toggleTheme
+    }
+
+    if (isSuperAdminRoute) {
+      return (
+        <Suspense fallback={<ViewLoadingFallback message="Cargando acceso..." />}>
+          <SuperAdminLogin {...loginProps} onBack={() => openLoginPage('/')} />
+        </Suspense>
+      )
+    }
+
     return (
-      <LoginView 
-        loginUsername={loginUsername} setLoginUsername={setLoginUsername}
-        loginPassword={loginPassword} setLoginPassword={setLoginPassword}
-        handleLogin={handleLogin}
-        authLoading={authLoading} authError={authError} setAuthError={setAuthError}
-        showPassword={showPassword} setShowPassword={setShowPassword}
-        theme={theme}
-        toggleTheme={toggleTheme}
+      <LoginView
+        {...loginProps}
+        setAuthError={setAuthError}
+        onSecretAccess={() => openLoginPage('/superadmin')}
       />
     )
   }
@@ -9040,7 +9071,9 @@ function App() {
     )
   }
 
-  return <PosAdminSystem />
+  const isSuperAdminRoute = window.location.pathname.replace(/\/+$/, '') === '/superadmin'
+
+  return <PosAdminSystem isSuperAdminRoute={isSuperAdminRoute} />
 }
 
 export default App

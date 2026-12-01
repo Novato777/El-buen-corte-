@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { v2 as cloudinary } from 'cloudinary';
@@ -129,9 +130,57 @@ const authenticateToken = (req, res, next) => {
 
   jwt.verify(token, JWT_SECRET, (err, user) => {
     if (err) return res.status(403).json({ error: 'Sesión expirada o token inválido.' });
+    // Si cambian las credenciales de SuperAdmin en las variables de entorno, las sesiones anteriores dejan de valer
+    if (user.rol === 'superadmin' && (!superAdminConfigured() || user.cred !== superAdminFingerprint())) {
+      return res.status(403).json({ error: 'Sesión expirada o token inválido.' });
+    }
     req.user = user;
     next();
   });
+};
+
+// ============================================================================
+// 👑 SUPERADMIN: las variables de entorno son la única fuente de verdad
+// ============================================================================
+const SUPERADMIN_USERNAME = (process.env.SUPERADMIN_USERNAME || '').trim();
+const SUPERADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD || '';
+
+const superAdminConfigured = () => Boolean(SUPERADMIN_USERNAME && SUPERADMIN_PASSWORD);
+
+const superAdminFingerprint = () => crypto
+  .createHmac('sha256', JWT_SECRET)
+  .update(JSON.stringify([SUPERADMIN_USERNAME.toLowerCase(), SUPERADMIN_PASSWORD]))
+  .digest('hex');
+
+// Comparación en tiempo constante
+const safeEqual = (a, b) => crypto.timingSafeEqual(
+  crypto.createHash('sha256').update(String(a)).digest(),
+  crypto.createHash('sha256').update(String(b)).digest()
+);
+
+// Mantiene una sola fila superadmin en la BD (solo como identidad; su contraseña vive en el entorno)
+const syncSuperAdmin = async () => {
+  const unusableHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+  const { rows } = await pool.query("SELECT id FROM usuarios WHERE rol = 'superadmin' ORDER BY id ASC");
+  const values = ['Super Administrador', SUPERADMIN_USERNAME.toLowerCase(), unusableHash];
+
+  if (rows.length === 0) {
+    const inserted = await pool.query(
+      `INSERT INTO usuarios (nombre, email, username, password, rol, activo, tenant_id)
+       VALUES ($1, NULL, $2, $3, 'superadmin', true, NULL) RETURNING id, nombre, email, username, rol, activo`,
+      values
+    );
+    return inserted.rows[0];
+  }
+
+  // Eliminar superadmins sobrantes (incluye el antiguo superadmin por defecto)
+  await pool.query("DELETE FROM usuarios WHERE rol = 'superadmin' AND id != $1", [rows[0].id]);
+  const updated = await pool.query(
+    `UPDATE usuarios SET nombre = $1, email = NULL, username = $2, password = $3, activo = true, tenant_id = NULL, fecha_vencimiento = NULL
+     WHERE id = $4 RETURNING id, nombre, email, username, rol, activo`,
+    [...values, rows[0].id]
+  );
+  return updated.rows[0];
 };
 
 // Helper para formato de moneda COP en notificaciones y mensajes
@@ -250,7 +299,7 @@ const initDatabase = async () => {
       CREATE TABLE IF NOT EXISTS usuarios (
         id SERIAL PRIMARY KEY,
         nombre VARCHAR(100) NOT NULL,
-        email VARCHAR(150) UNIQUE NOT NULL,
+        email VARCHAR(150) UNIQUE,
         username VARCHAR(100),
         password VARCHAR(255) NOT NULL,
         rol VARCHAR(50) NOT NULL DEFAULT 'admin',
@@ -262,6 +311,7 @@ const initDatabase = async () => {
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT true;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS tenant_id INTEGER;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS fecha_vencimiento TIMESTAMP;
+      ALTER TABLE usuarios ALTER COLUMN email DROP NOT NULL;
 
       -- Migración automática: los administradores sin tenant_id son sus propios tenants
       UPDATE usuarios SET tenant_id = id WHERE tenant_id IS NULL AND rol != 'superadmin';
@@ -274,32 +324,12 @@ const initDatabase = async () => {
       console.warn('Verificación fecha_vencimiento:', colErr.message);
     }
 
-    // 1.1 Asegurar Super Administrador por defecto
-    const superCheck = await pool.query(
-      "SELECT id FROM usuarios WHERE LOWER(email) = 'superadmin@elbuencorte.com' OR rol = 'superadmin'"
-    );
-    if (superCheck.rows.length === 0) {
-      const superPasswordHash = await bcrypt.hash('superadmin123', 10);
-      await pool.query(
-        `INSERT INTO usuarios (nombre, email, username, password, rol, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)`,
-        ['Super Administrador Master', 'superadmin@elbuencorte.com', 'superadmin', superPasswordHash, 'superadmin', null]
-      );
-      console.log('👑 Super Administrador creado: superadmin@elbuencorte.com / superadmin123');
-    }
-
-    // 1.2 Asegurar Administrador por defecto
-    const adminCheck = await pool.query(
-      "SELECT id FROM usuarios WHERE LOWER(email) = 'admin@elbuencorte.com'"
-    );
-    if (adminCheck.rows.length === 0) {
-      const defaultPasswordHash = await bcrypt.hash('admin123', 10);
-      const insertedAdmin = await pool.query(
-        `INSERT INTO usuarios (nombre, email, username, password, rol) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        ['Administrador El Buen Corte', 'admin@elbuencorte.com', 'admin', defaultPasswordHash, 'admin']
-      );
-      const adminId = insertedAdmin.rows[0].id;
-      await pool.query('UPDATE usuarios SET tenant_id = $1 WHERE id = $1', [adminId]);
-      console.log(`👤 Usuario Administrador inicial creado con tenant #${adminId}: admin@elbuencorte.com / admin123`);
+    // 1.1 Sincronizar el Super Administrador desde las variables de entorno
+    if (superAdminConfigured()) {
+      await syncSuperAdmin();
+      console.log(`👑 Super Administrador sincronizado desde el entorno: ${SUPERADMIN_USERNAME}`);
+    } else {
+      console.warn('⚠️ Define SUPERADMIN_USERNAME y SUPERADMIN_PASSWORD: sin ellas no se puede ingresar al Portal SuperAdmin.');
     }
 
     // 2. Tabla de Notificaciones
@@ -448,27 +478,6 @@ const initDatabase = async () => {
       UPDATE simulaciones SET tenant_id = 1 WHERE tenant_id IS NULL;
     `);
 
-    // 10. Perfil de negocio inicial para tenant 1
-    const profileCheck = await pool.query('SELECT id FROM business_profile WHERE tenant_id = 1 LIMIT 1');
-    if (profileCheck.rows.length === 0) {
-      await pool.query(
-        `INSERT INTO business_profile (general, identidad, contacto, ubicacion, redes, horarios, financiero, adicional, tenant_id, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP)`,
-        [
-          JSON.stringify(DEFAULT_PROFILE.general),
-          JSON.stringify(DEFAULT_PROFILE.identidad),
-          JSON.stringify(DEFAULT_PROFILE.contacto),
-          JSON.stringify(DEFAULT_PROFILE.ubicacion),
-          JSON.stringify(DEFAULT_PROFILE.redes),
-          JSON.stringify(DEFAULT_PROFILE.horarios),
-          JSON.stringify(DEFAULT_PROFILE.financiero),
-          JSON.stringify(DEFAULT_PROFILE.adicional),
-          1
-        ]
-      );
-      console.log('🏢 Perfil de negocio inicial sembrado para sede #1.');
-    }
-
     // 11. Índices de Alto Rendimiento para acelerar búsquedas y filtros O(1)/O(log N)
     await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_inventario_tenant ON inventario(tenant_id);
@@ -511,7 +520,7 @@ app.get('/', (req, res) => {
 // --- Middleware Global de Protección API ---
 app.use('/api', (req, res, next) => {
   // Permitir acceso público al login y a las rutas de la tienda virtual pública
-  if (req.path === '/auth/login' || req.path.startsWith('/public')) {
+  if (req.path === '/auth/login' || req.path === '/auth/superadmin/login' || req.path.startsWith('/public')) {
     return next();
   }
   // Exigir token para todo lo demás (rutas privadas de administración y POS)
@@ -547,6 +556,38 @@ app.post('/api/upload', authenticateToken, async (req, res) => {
   }
 });
 
+// Login exclusivo del SuperAdmin: valida contra las variables de entorno
+app.post('/api/auth/superadmin/login', loginRateLimiter, async (req, res) => {
+  try {
+    if (!superAdminConfigured()) {
+      return res.status(503).json({ error: 'El SuperAdmin no está configurado en el servidor (SUPERADMIN_USERNAME / SUPERADMIN_PASSWORD).' });
+    }
+
+    const { username, password } = req.body || {};
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Debes proporcionar usuario y contraseña.' });
+    }
+
+    const userOk = safeEqual(String(username).trim().toLowerCase(), SUPERADMIN_USERNAME.toLowerCase());
+    const passOk = safeEqual(password, SUPERADMIN_PASSWORD);
+    if (!userOk || !passOk) {
+      recordFailedLogin(req);
+      return res.status(401).json({ error: 'Credenciales incorrectas.' });
+    }
+
+    resetLoginAttempts(req);
+
+    const row = await syncSuperAdmin();
+    const user = { ...row, tenant_id: null };
+    const token = jwt.sign({ ...user, cred: superAdminFingerprint() }, JWT_SECRET, { expiresIn: '24h' });
+
+    res.json({ message: '¡Inicio de sesión exitoso!', token, user });
+  } catch (err) {
+    console.error('Error en /api/auth/superadmin/login:', err);
+    res.status(500).json({ error: 'Error interno en el servidor de autenticación.' });
+  }
+});
+
 // Login de Usuario con Protección de Fuerza Bruta y Multi-tenancy
 app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
   try {
@@ -556,7 +597,7 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      'SELECT * FROM usuarios WHERE LOWER(username) = LOWER($1) OR (email IS NOT NULL AND LOWER(email) = LOWER($1))',
+      "SELECT * FROM usuarios WHERE rol != 'superadmin' AND (LOWER(username) = LOWER($1) OR (email IS NOT NULL AND LOWER(email) = LOWER($1)))",
       [username.trim()]
     );
     if (rows.length === 0) {
@@ -637,6 +678,26 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
 
 const isUserAdminOrSuper = (rol) => rol === 'admin' || rol === 'superadmin';
 
+// La cuenta SuperAdmin se gestiona solo por variables de entorno
+app.use('/api/users/:id', async (req, res, next) => {
+  try {
+    if (req.body?.rol === 'superadmin') {
+      return res.status(403).json({ error: 'El rol SuperAdmin no se puede asignar.' });
+    }
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isNaN(id)) {
+      const { rows } = await pool.query('SELECT rol FROM usuarios WHERE id = $1', [id]);
+      if (rows[0]?.rol === 'superadmin') {
+        return res.status(403).json({ error: 'La cuenta SuperAdmin se gestiona desde las variables de entorno del servidor.' });
+      }
+    }
+    next();
+  } catch (err) {
+    console.error('Error al verificar usuario:', err);
+    res.status(500).json({ error: 'Error interno al verificar usuario.' });
+  }
+});
+
 // Obtener usuarios (Aislados por Tenant para Admin, Global para SuperAdmin)
 app.get('/api/users', authenticateToken, async (req, res) => {
   try {
@@ -644,12 +705,12 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Acceso denegado. Solo administradores y superadmin pueden ver usuarios.' });
     }
     
-    let query = 'SELECT id, nombre, email, username, rol, activo, tenant_id, fecha_vencimiento, created_at FROM usuarios';
+    let query = "SELECT id, nombre, email, username, rol, activo, tenant_id, fecha_vencimiento, created_at FROM usuarios WHERE rol != 'superadmin'";
     let params = [];
     
     if (req.user.rol !== 'superadmin') {
       const tenantId = req.user.tenant_id || req.user.id;
-      query += ' WHERE tenant_id = $1';
+      query += ' AND tenant_id = $1';
       params.push(tenantId);
     }
     
@@ -669,21 +730,22 @@ app.post('/api/users', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Acceso denegado. Solo administradores y superadmin pueden crear usuarios.' });
     }
 
-    const { nombre, email, username, password, rol = 'admin', activo = true, tenant_id: specifiedTenantId } = req.body;
+    const { nombre: rawNombre, email, username, password, rol = 'admin', activo = true, tenant_id: specifiedTenantId } = req.body;
 
-    if (!nombre || !username || !password) {
-      return res.status(400).json({ error: 'Todos los campos obligatorios (nombre, Nik, contraseña) son requeridos.' });
+    if (!username || !username.trim() || !password) {
+      return res.status(400).json({ error: 'Usuario y contraseña son requeridos.' });
     }
+    // El nombre es opcional: si no llega, se usa el usuario
+    const nombre = (rawNombre && String(rawNombre).trim()) || username.trim();
 
     if (password.length < 6) {
       return res.status(400).json({ error: 'La contraseña debe tener un mínimo de 6 caracteres.' });
     }
 
-    // Solo superadmin puede crear otros superadmin
-    if (rol === 'superadmin' && req.user.rol !== 'superadmin') {
-      return res.status(403).json({ error: 'Solo un Super Administrador puede crear otros usuarios con rol SuperAdmin.' });
+    if (rol === 'superadmin') {
+      return res.status(403).json({ error: 'El SuperAdmin solo se configura desde las variables de entorno del servidor.' });
     }
-    
+
     const existing = await pool.query('SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1)', [username.trim()]);
     if (existing.rows.length > 0) {
       return res.status(400).json({ error: 'Este nombre de usuario ya se encuentra registrado.' });
@@ -695,8 +757,6 @@ app.post('/api/users', authenticateToken, async (req, res) => {
     } else if (req.user.rol === 'superadmin') {
       if (specifiedTenantId) {
         userTenantId = Number(specifiedTenantId);
-      } else if (rol === 'superadmin') {
-        userTenantId = null;
       }
     }
 
@@ -755,9 +815,6 @@ app.put('/api/users/:id', authenticateToken, async (req, res) => {
       const myTenantId = req.user.tenant_id || req.user.id;
       if (currentTarget.tenant_id !== myTenantId) {
         return res.status(403).json({ error: 'Acceso denegado. No puedes modificar usuarios de otra tienda.' });
-      }
-      if (currentTarget.rol === 'superadmin' || rol === 'superadmin') {
-        return res.status(403).json({ error: 'Solo un Super Administrador puede modificar o asignar cuentas de SuperAdmin.' });
       }
     }
 
@@ -901,14 +958,6 @@ app.patch('/api/users/:id/toggle-status', authenticateToken, async (req, res) =>
       }
     }
 
-    // Evitar bloquear al último superadmin activo
-    if (current.rol === 'superadmin' && current.activo) {
-      const superCount = await pool.query("SELECT COUNT(*) FROM usuarios WHERE rol = 'superadmin' AND activo = true");
-      if (parseInt(superCount.rows[0].count) <= 1) {
-        return res.status(400).json({ error: 'No puedes bloquear al único Super Administrador activo del sistema.' });
-      }
-    }
-
     const newStatus = !current.activo;
     const result = await pool.query(
       'UPDATE usuarios SET activo = $1 WHERE id = $2 RETURNING id, nombre, email, username, rol, activo, tenant_id, created_at',
@@ -988,17 +1037,6 @@ app.delete('/api/users/:id', authenticateToken, async (req, res) => {
       const myTenantId = req.user.tenant_id || req.user.id;
       if (userCheck.rows[0].tenant_id !== myTenantId) {
         return res.status(403).json({ error: 'No puedes eliminar usuarios de otra tienda.' });
-      }
-    }
-
-    // Proteger contra eliminación del último superadmin
-    if (userCheck.rows[0].rol === 'superadmin') {
-      const superCount = await pool.query("SELECT COUNT(*) FROM usuarios WHERE rol = 'superadmin'");
-      if (parseInt(superCount.rows[0].count) <= 1) {
-        return res.status(400).json({ error: 'No puedes eliminar al único Super Administrador del sistema.' });
-      }
-      if (req.user.rol !== 'superadmin') {
-        return res.status(403).json({ error: 'Solo un Super Administrador puede eliminar a otro Super Administrador.' });
       }
     }
 
@@ -1131,7 +1169,7 @@ app.get('/api/public/productos', async (req, res) => {
         query += ' WHERE tenant_id = $1';
         params.push(Number(targetTenant));
       } else {
-        const userRes = await pool.query('SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1) LIMIT 1', [String(targetTenant).trim()]);
+        const userRes = await pool.query("SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1) AND rol != 'superadmin' LIMIT 1", [String(targetTenant).trim()]);
         if (userRes.rows.length > 0) {
           query += ' WHERE tenant_id = $1';
           params.push(userRes.rows[0].id);
@@ -1186,7 +1224,7 @@ app.get('/api/public/perfil', async (req, res) => {
         query += ' WHERE tenant_id = $1';
         params.push(Number(targetTenant));
       } else {
-        const userRes = await pool.query('SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1) LIMIT 1', [String(targetTenant).trim()]);
+        const userRes = await pool.query("SELECT id FROM usuarios WHERE LOWER(username) = LOWER($1) AND rol != 'superadmin' LIMIT 1", [String(targetTenant).trim()]);
         if (userRes.rows.length > 0) {
           query += ' WHERE tenant_id = $1';
           params.push(userRes.rows[0].id);

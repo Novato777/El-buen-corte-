@@ -41,11 +41,8 @@ export default function SuperAdminPortal({
 
   // Form states: Registrar Nuevo Consumidor / Usuario
   const [regModalOpen, setRegModalOpen] = useState(false)
-  const [regNombre, setRegNombre] = useState('')
-  const [regEmail, setRegEmail] = useState('')
   const [regUsername, setRegUsername] = useState('')
   const [regPassword, setRegPassword] = useState('')
-  const [regRol, setRegRol] = useState('admin')
   const [showRegPassword, setShowRegPassword] = useState(false)
   const [regLoading, setRegLoading] = useState(false)
 
@@ -141,22 +138,15 @@ export default function SuperAdminPortal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
-          nombre: regNombre,
-          email: regEmail,
           username: regUsername,
-          password: regPassword,
-          rol: regRol,
-          activo: true
+          password: regPassword
         })
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Error al registrar usuario')
       notifySuccess(`¡Usuario "${data.user.nombre}" registrado exitosamente como ${data.user.rol.toUpperCase()}!`)
-      setRegNombre('')
-      setRegEmail('')
       setRegUsername('')
       setRegPassword('')
-      setRegRol('admin')
       setShowRegPassword(false)
       setRegModalOpen(false)
       fetchUsers()
@@ -259,7 +249,7 @@ export default function SuperAdminPortal({
   const openResetPasswordModal = (user) => {
     setResetUserId(user.id)
     setResetUserName(user.nombre)
-    setResetUserEmail(user.email)
+    setResetUserEmail(user.email || `@${user.username}`)
     const newPass = generatePass()
     setResetPassword(newPass)
     setShowResetPassword(true)
@@ -344,7 +334,7 @@ export default function SuperAdminPortal({
 
   // Eliminar Usuario
   const handleDeleteUser = async (user) => {
-    if (!window.confirm(`⚠️ ¿ELIMINAR DEFINITIVAMENTE al usuario "${user.nombre}" (${user.email})?\nEsta acción no se puede deshacer.`)) {
+    if (!window.confirm(`⚠️ ¿ELIMINAR DEFINITIVAMENTE al usuario "${user.nombre}" (@${user.username})?\nEsta acción no se puede deshacer.`)) {
       return
     }
     try {
@@ -432,7 +422,7 @@ export default function SuperAdminPortal({
                 {currentUser?.nombre || 'Super Administrador'}
               </div>
               <div className="profile-email">
-                {currentUser?.email}
+                {currentUser?.username && `@${currentUser.username}`}
               </div>
             </div>
           </div>
@@ -615,7 +605,6 @@ export default function SuperAdminPortal({
                     <option value="consumidor">👥 Consumidores</option>
                     <option value="cajero">🛒 Cajeros</option>
                     <option value="admin">🏢 Administradores</option>
-                    <option value="superadmin">👑 SuperAdmins</option>
                   </select>
 
                   <select
@@ -1028,7 +1017,7 @@ export default function SuperAdminPortal({
             <div className="superadmin-modal-header">
               <div className="superadmin-modal-title">
                 <PlusIcon style={{ width: 18, height: 18, color: '#f59e0b' }} />
-                Registrar Nuevo Consumidor / Usuario
+                Registrar Nuevo Usuario
               </div>
               <button
                 type="button"
@@ -1042,20 +1031,8 @@ export default function SuperAdminPortal({
             <form onSubmit={handleRegisterSubmit}>
               <div className="superadmin-modal-body">
                 <p style={{ fontSize: '13px', color: '#64748b', marginBottom: '18px' }}>
-                  Crea credenciales para que los consumidores o el personal del negocio puedan utilizar el sistema.
+                  Solo necesitas un usuario y una contraseña para crear el acceso de un negocio.
                 </p>
-
-                <div className="form-group">
-                  <label className="form-label">Nombre Completo</label>
-                  <input
-                    type="text"
-                    required
-                    className="input-control"
-                    placeholder="Ej. Distribuciones Carnes del Valle"
-                    value={regNombre}
-                    onChange={(e) => setRegNombre(e.target.value)}
-                  />
-                </div>
 
                 <div className="form-group">
                   <label className="form-label">Nombre de Usuario (Nik)</label>
@@ -1066,17 +1043,6 @@ export default function SuperAdminPortal({
                     placeholder="ej. carniceria1"
                     value={regUsername}
                     onChange={(e) => setRegUsername(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Correo Electrónico (Opcional)</label>
-                  <input
-                    type="email"
-                    className="input-control"
-                    placeholder="cliente@dominio.com"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
                   />
                 </div>
 
@@ -1116,17 +1082,6 @@ export default function SuperAdminPortal({
                   </div>
                 </div>
 
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Rol del Usuario</label>
-                  <select
-                    className="input-control"
-                    value={regRol}
-                    onChange={(e) => setRegRol(e.target.value)}
-                  >
-                    <option value="admin">🏢 Administrador (Gestión de Tienda e Inventario)</option>
-                    <option value="superadmin">👑 Super Administrador (Control Total)</option>
-                  </select>
-                </div>
               </div>
 
               <div className="superadmin-modal-footer">
@@ -1747,7 +1702,6 @@ export default function SuperAdminPortal({
                     <option value="consumidor">👥 Consumidor / Cliente</option>
                     <option value="cajero">🛒 Cajero (Operador)</option>
                     <option value="admin">🏢 Administrador (Gestión de Tienda)</option>
-                    <option value="superadmin">👑 Super Administrador (Control Total)</option>
                   </select>
                 </div>
 

@@ -39,7 +39,7 @@ graph TD
    - Asegúrate de que tenga al final `?sslmode=require`.
    - Ejemplo: `postgresql://neondb_owner:npg_abc123@ep-cool-cloud-456789.us-east-2.aws.neon.tech/neondb?sslmode=require`
 
-> 💡 **Nota automática:** El backend ya incluye un script de inicialización automática (`initDatabase`). Al arrancar el servidor conectado a Neon, creará automáticamente todas las tablas (`usuarios`, `business_profile`, `inventario`, `pedidos`, `pedido_items`, `transacciones`, `mermas`, `simulaciones`, `notificaciones`) y sembrará el perfil por defecto y los usuarios administradores.
+> 💡 **Nota automática:** El backend ya incluye un script de inicialización automática (`initDatabase`). Al arrancar el servidor conectado a Neon, creará automáticamente todas las tablas (`usuarios`, `business_profile`, `inventario`, `pedidos`, `pedido_items`, `transacciones`, `mermas`, `simulaciones`, `notificaciones`) y registrará el Super Administrador definido en las variables de entorno.
 
 ---
 
@@ -76,6 +76,8 @@ graph TD
 | `PORT` | `5000` |
 | `DATABASE_URL` | Tu string de conexión de **Neon** (con `?sslmode=require`) |
 | `JWT_SECRET` | Una clave secreta segura (ej. `el_buen_corte_jwt_secret_prod_2026_super_segura`) |
+| `SUPERADMIN_USERNAME` | Usuario con el que ingresarás al Portal SuperAdmin |
+| `SUPERADMIN_PASSWORD` | Contraseña del SuperAdmin (larga y única) |
 | `CLOUDINARY_CLOUD_NAME` | Tu Cloud Name de **Cloudinary** |
 | `CLOUDINARY_API_KEY` | Tu API Key de **Cloudinary** |
 | `CLOUDINARY_API_SECRET` | Tu API Secret de **Cloudinary** |
@@ -126,15 +128,14 @@ Si deseas desplegar la página de aterrizaje (Landing Page) de forma independien
 
 ---
 
-## 🔑 Credenciales por Defecto Iniciales
+## 🔑 Acceso SuperAdmin
 
-Al conectar la base de datos por primera vez en Neon, el backend crea automáticamente:
+No existen credenciales por defecto. El SuperAdmin se define con las variables `SUPERADMIN_USERNAME` y `SUPERADMIN_PASSWORD` en Render.
 
-- **Super Administrador:**
-  - **Email / Usuario:** `superadmin@elbuencorte.com` o `superadmin`
-  - **Contraseña:** `superadmin123`
-- **Administrador de Tienda:**
-  - **Email / Usuario:** `admin@elbuencorte.com` o `admin`
-  - **Contraseña:** `admin123`
+- **Ingreso:** doble clic (o doble toque) sobre el logo de la pantalla de login, o directamente en `/superadmin`.
+- **Cambiar credenciales:** edita las variables en Render y guarda. Solo se reinicia el backend y las sesiones SuperAdmin anteriores quedan invalidadas.
+- **Usuarios de tienda:** se crean desde el Portal SuperAdmin con usuario y contraseña.
 
-*(Puedes cambiar las contraseñas o crear nuevos usuarios desde el módulo de Usuarios y Roles en el panel de administración).*
+## 🧹 Formatear la base de datos (opcional)
+
+Ejecuta `backend/reset_database.sql` en el **SQL Editor** de Neon y luego reinicia el servicio en Render. **Borra todos los datos de forma irreversible.**
