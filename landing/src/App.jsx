@@ -68,7 +68,9 @@ const techLogos = [
   { node: <SiCss />, title: "CSS3", href: "https://developer.mozilla.org/docs/Web/CSS" },
 ]
 
-const DASHBOARD_URL = import.meta.env.VITE_DASHBOARD_URL || 'http://localhost:5173/'
+// Sin "https://" el navegador trata la URL como una ruta de la propia landing, así que se completa
+const rawDashboardUrl = (import.meta.env.VITE_DASHBOARD_URL || 'http://localhost:5173/').trim()
+const DASHBOARD_URL = /^https?:\/\//i.test(rawDashboardUrl) ? rawDashboardUrl : `https://${rawDashboardUrl}`
 
 const wa = (msg) =>
   `https://wa.me/${PRODUCTO.whatsapp}?text=${encodeURIComponent(msg)}`
